@@ -34,9 +34,10 @@ module itch_parser (
   //----------------------------------------------------------
   // FSM states
   //----------------------------------------------------------
-  typedef enum logic [1:0] {
+  typedef enum logic [2:0] {
     IDLE,
     CAPTURE,
+    SKIP,
     DECODE,
     ERROR
   } state_t;
@@ -44,24 +45,62 @@ module itch_parser (
   state_t state;
 
   //----------------------------------------------------------
-  // Frame buffer — largest supported message is 36 bytes (Add Order)
+  // Frame buffer — sized for the longest decoded message (Add
+  // Order, 36). Longer types are skipped, never buffered.
   //----------------------------------------------------------
   localparam int FrameMaxLen = 36;
 
   logic [7:0] frame[FrameMaxLen];
-  logic [5:0] byte_index;  // 0..35, covers MAX_LEN
+  logic [5:0] byte_index;  // also the skip counter, so 0..49 ('I')
   logic [5:0] target_len;  // resolved once type byte seen
 
   //----------------------------------------------------------
-  // Resolve expected frame length from message type byte
+  // Every ITCH 5.0 message length, including the type byte.
+  // Types outside the decoded set still need a length so the
+  // stream can be stepped over without losing alignment.
   //----------------------------------------------------------
   function automatic logic [5:0] len_for_type(input logic [7:0] t);
     case (t)
-      "A": len_for_type = 6'd36;
-      "E": len_for_type = 6'd31;
-      "X": len_for_type = 6'd23;
-      default: len_for_type = 6'd0;  // unrecognized
+      "S": len_for_type = 6'd12;  // System Event
+      "R": len_for_type = 6'd39;  // Stock Directory
+      "H": len_for_type = 6'd25;  // Stock Trading Action
+      "Y": len_for_type = 6'd20;  // Reg SHO Restriction
+      "L": len_for_type = 6'd26;  // Market Participant Position
+      "V": len_for_type = 6'd35;  // MWCB Decline Level
+      "W": len_for_type = 6'd12;  // MWCB Status
+      "K": len_for_type = 6'd28;  // IPO Quoting Period Update
+      "J": len_for_type = 6'd35;  // LULD Auction Collar
+      "h": len_for_type = 6'd21;  // Operational Halt
+      "A": len_for_type = 6'd36;  // Add Order (No MPID)
+      "F": len_for_type = 6'd40;  // Add Order with MPID
+      "E": len_for_type = 6'd31;  // Order Executed
+      "C": len_for_type = 6'd36;  // Order Executed With Price
+      "X": len_for_type = 6'd23;  // Order Cancel
+      "D": len_for_type = 6'd19;  // Order Delete
+      "U": len_for_type = 6'd35;  // Order Replace
+      "P": len_for_type = 6'd44;  // Trade (Non-Cross)
+      "Q": len_for_type = 6'd40;  // Cross Trade
+      "B": len_for_type = 6'd19;  // Broken Trade
+      "I": len_for_type = 6'd50;  // NOII
+      "N": len_for_type = 6'd20;  // RPII
+      "O": len_for_type = 6'd48;  // Direct Listing Capital Raise
+      default: len_for_type = 6'd0;  // not an ITCH message type
     endcase
+  endfunction
+
+  function automatic logic decodes(input logic [7:0] t);
+    decodes = (t == "A") || (t == "E") || (t == "X");
+  endfunction
+
+  //----------------------------------------------------------
+  // Length decides the route: decodable types are buffered,
+  // other ITCH types are stepped over, and a length of zero
+  // means the byte is not a message type at all.
+  //----------------------------------------------------------
+  function automatic state_t start_state(input logic [7:0] t);
+    if (len_for_type(t) == 0) start_state = ERROR;
+    else if (decodes(t)) start_state = CAPTURE;
+    else start_state = SKIP;
   endfunction
 
   //----------------------------------------------------------
@@ -85,7 +124,7 @@ module itch_parser (
             frame[0]   <= byte_in;
             byte_index <= 6'd1;
             target_len <= len_for_type(byte_in);
-            state      <= state_t'((len_for_type(byte_in) == 0) ? ERROR : CAPTURE);
+            state      <= start_state(byte_in);
           end
         end
 
@@ -95,6 +134,20 @@ module itch_parser (
             frame[byte_index] <= byte_in;
             if (byte_index == target_len - 1) state <= DECODE;
             else byte_index <= byte_index + 6'd1;
+          end
+        end
+
+        //--------------------------------------------
+        // Known length, no decoder: step over it so the next
+        // type byte still lands on a message boundary.
+        SKIP: begin
+          if (byte_valid) begin
+            if (byte_index == target_len - 1) begin
+              byte_index <= '0;
+              state      <= IDLE;
+            end else begin
+              byte_index <= byte_index + 6'd1;
+            end
           end
         end
 
@@ -152,7 +205,7 @@ module itch_parser (
             frame[0]   <= byte_in;
             byte_index <= 6'd1;
             target_len <= len_for_type(byte_in);
-            state      <= state_t'((len_for_type(byte_in) == 0) ? ERROR : CAPTURE);
+            state      <= start_state(byte_in);
           end else begin
             byte_index <= '0;
             state      <= IDLE;

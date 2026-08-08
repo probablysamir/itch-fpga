@@ -70,6 +70,23 @@ module itch_parser_tb;
     byte_valid = 1'b0;
   endtask
 
+  // payload is deliberately full of A/E/X bytes — those must not
+  // be mistaken for type bytes while the message is being skipped
+  task automatic send_skippable(input logic [7:0] t, input int n);
+    @(negedge clk);
+    byte_in    = t;
+    byte_valid = 1'b1;
+    for (int i = 1; i < n; i++) begin
+      @(negedge clk);
+      case (i % 4)
+        0: byte_in = "A";
+        1: byte_in = "E";
+        2: byte_in = "X";
+        default: byte_in = 8'h00;
+      endcase
+    end
+  endtask
+
   int   msg_count;
   logic error_seen;
 
@@ -176,6 +193,29 @@ module itch_parser_tb;
     else
       $display("FAIL: back-to-back — msg_count=%0d error_seen=%0b price=%0d shares=%0d",
                msg_count, error_seen, price, shares);
+
+    // ---- undecoded types interleaved with a real Add Order ----
+    @(posedge clk);
+    msg_count  = 0;
+    error_seen = 1'b0;
+
+    send_skippable("S", 12);
+    send_skippable("R", 39);
+    send_skippable("I", 50);
+    for (int i = 0; i < 36; i++) begin
+      @(negedge clk);
+      byte_in = test_frame[i];
+    end
+    @(negedge clk);
+    byte_valid = 1'b0;
+    repeat (4) @(posedge clk);
+
+    if (msg_count == 1 && !error_seen && price == 32'd100000 && shares == 32'd100 &&
+            stock_symbol == {"A", "A", "P", "L", " ", " ", " ", " "})
+      $display("PASS: S/R/I skipped, Add Order still aligned");
+    else
+      $display("FAIL: skip — msg_count=%0d error_seen=%0b price=%0d symbol=%s",
+               msg_count, error_seen, price, stock_symbol);
 
     #20 $finish;
   end
