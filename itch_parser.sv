@@ -10,7 +10,9 @@
 // ITCH are big-endian.
 //==============================================================
 
-module itch_parser (
+module itch_parser
+  import itch_pkg::*;
+(
     input logic clk,
     input logic rst,
 
@@ -53,44 +55,6 @@ module itch_parser (
   logic [7:0] frame[FrameMaxLen];
   logic [5:0] byte_index;  // also the skip counter, so 0..49 ('I')
   logic [5:0] target_len;  // resolved once type byte seen
-
-  //----------------------------------------------------------
-  // Every ITCH 5.0 message length, including the type byte.
-  // Types outside the decoded set still need a length so the
-  // stream can be stepped over without losing alignment.
-  //----------------------------------------------------------
-  function automatic logic [5:0] len_for_type(input logic [7:0] t);
-    case (t)
-      "S": len_for_type = 6'd12;  // System Event
-      "R": len_for_type = 6'd39;  // Stock Directory
-      "H": len_for_type = 6'd25;  // Stock Trading Action
-      "Y": len_for_type = 6'd20;  // Reg SHO Restriction
-      "L": len_for_type = 6'd26;  // Market Participant Position
-      "V": len_for_type = 6'd35;  // MWCB Decline Level
-      "W": len_for_type = 6'd12;  // MWCB Status
-      "K": len_for_type = 6'd28;  // IPO Quoting Period Update
-      "J": len_for_type = 6'd35;  // LULD Auction Collar
-      "h": len_for_type = 6'd21;  // Operational Halt
-      "A": len_for_type = 6'd36;  // Add Order (No MPID)
-      "F": len_for_type = 6'd40;  // Add Order with MPID
-      "E": len_for_type = 6'd31;  // Order Executed
-      "C": len_for_type = 6'd36;  // Order Executed With Price
-      "X": len_for_type = 6'd23;  // Order Cancel
-      "D": len_for_type = 6'd19;  // Order Delete
-      "U": len_for_type = 6'd35;  // Order Replace
-      "P": len_for_type = 6'd44;  // Trade (Non-Cross)
-      "Q": len_for_type = 6'd40;  // Cross Trade
-      "B": len_for_type = 6'd19;  // Broken Trade
-      "I": len_for_type = 6'd50;  // NOII
-      "N": len_for_type = 6'd20;  // RPII
-      "O": len_for_type = 6'd48;  // Direct Listing Capital Raise
-      default: len_for_type = 6'd0;  // not an ITCH message type
-    endcase
-  endfunction
-
-  function automatic logic decodes(input logic [7:0] t);
-    decodes = (t == "A") || (t == "E") || (t == "X");
-  endfunction
 
   //----------------------------------------------------------
   // Length decides the route: decodable types are buffered,

@@ -9,8 +9,28 @@ module itch_parser_tb;
   logic        clk = 0;
   logic        rst = 1;
 
-  logic [ 7:0] byte_in;
-  logic        byte_valid;
+  // stimulus, then a mux so the same tasks can drive the parser
+  // directly or go through the framer with length prefixes
+  logic [ 7:0] drv_byte;
+  logic        drv_valid;
+  logic        use_framer = 1'b0;
+
+  logic [ 7:0] fr_byte;
+  logic        fr_valid;
+  logic        length_mismatch;
+
+  wire  [ 7:0] byte_in = use_framer ? fr_byte : drv_byte;
+  wire         byte_valid = use_framer ? fr_valid : drv_valid;
+
+  itch_framer framer (
+      .clk(clk),
+      .rst(rst),
+      .byte_in(drv_byte),
+      .byte_valid(drv_valid && use_framer),
+      .byte_out(fr_byte),
+      .byte_out_valid(fr_valid),
+      .length_mismatch(length_mismatch)
+  );
 
   logic        msg_valid;
   logic [ 7:0] msg_type;
@@ -52,10 +72,10 @@ module itch_parser_tb;
 
   task automatic send_byte(input logic [7:0] b);
     @(negedge clk);
-    byte_in    = b;
-    byte_valid = 1'b1;
+    drv_byte   = b;
+    drv_valid  = 1'b1;
     @(negedge clk);
-    byte_valid = 1'b0;
+    drv_valid  = 1'b0;
   endtask
 
   // byte_valid never drops: what a real feed looks like
@@ -63,40 +83,58 @@ module itch_parser_tb;
     for (int c = 0; c < copies; c++)
       for (int i = 0; i < 36; i++) begin
         @(negedge clk);
-        byte_in    = test_frame[i];
-        byte_valid = 1'b1;
+        drv_byte   = test_frame[i];
+        drv_valid  = 1'b1;
       end
     @(negedge clk);
-    byte_valid = 1'b0;
+    drv_valid  = 1'b0;
   endtask
 
   // payload is deliberately full of A/E/X bytes — those must not
   // be mistaken for type bytes while the message is being skipped
   task automatic send_skippable(input logic [7:0] t, input int n);
     @(negedge clk);
-    byte_in    = t;
-    byte_valid = 1'b1;
+    drv_byte   = t;
+    drv_valid  = 1'b1;
     for (int i = 1; i < n; i++) begin
       @(negedge clk);
       case (i % 4)
-        0: byte_in = "A";
-        1: byte_in = "E";
-        2: byte_in = "X";
-        default: byte_in = 8'h00;
+        0: drv_byte = "A";
+        1: drv_byte = "E";
+        2: drv_byte = "X";
+        default: drv_byte = 8'h00;
       endcase
+    end
+  endtask
+
+  // one message in file format: 2-byte big-endian length, then body
+  task automatic send_framed(input logic [7:0] t, input int n, input int claim);
+    @(negedge clk);
+    drv_byte   = claim[15:8];
+    drv_valid  = 1'b1;
+    @(negedge clk);
+    drv_byte = claim[7:0];
+    @(negedge clk);
+    drv_byte = t;
+    for (int i = 1; i < n; i++) begin
+      @(negedge clk);
+      drv_byte = (t == "A") ? test_frame[i] : 8'h00;
     end
   endtask
 
   int   msg_count;
   logic error_seen;
+  logic mismatch_seen;
 
   always @(posedge clk) begin
     if (rst) begin
-      msg_count  <= 0;
-      error_seen <= 1'b0;
+      msg_count     <= 0;
+      error_seen    <= 1'b0;
+      mismatch_seen <= 1'b0;
     end else begin
       if (msg_valid) msg_count <= msg_count + 1;
       if (frame_error) error_seen <= 1'b1;
+      if (length_mismatch) mismatch_seen <= 1'b1;
     end
   end
 
@@ -150,7 +188,7 @@ module itch_parser_tb;
     test_frame[35] = 8'hA0;
 
     // ---- reset ----
-    byte_valid     = 1'b0;
+    drv_valid      = 1'b0;
     #12 rst = 0;
 
     // ---- send frame ----
@@ -204,10 +242,10 @@ module itch_parser_tb;
     send_skippable("I", 50);
     for (int i = 0; i < 36; i++) begin
       @(negedge clk);
-      byte_in = test_frame[i];
+      drv_byte = test_frame[i];
     end
     @(negedge clk);
-    byte_valid = 1'b0;
+    drv_valid  = 1'b0;
     repeat (4) @(posedge clk);
 
     if (msg_count == 1 && !error_seen && price == 32'd100000 && shares == 32'd100 &&
@@ -216,6 +254,41 @@ module itch_parser_tb;
     else
       $display("FAIL: skip — msg_count=%0d error_seen=%0b price=%0d symbol=%s",
                msg_count, error_seen, price, stock_symbol);
+
+    // ---- file format: length-prefixed stream through the framer ----
+    @(posedge clk);
+    use_framer    = 1'b1;
+    msg_count     = 0;
+    error_seen    = 1'b0;
+    mismatch_seen = 1'b0;
+
+    send_framed("S", 12, 12);
+    send_framed("R", 39, 39);
+    send_framed("A", 36, 36);
+    send_framed("D", 19, 19);
+    send_framed("A", 36, 36);
+    @(negedge clk);
+    drv_valid = 1'b0;
+    repeat (4) @(posedge clk);
+
+    if (msg_count == 2 && !error_seen && !mismatch_seen && price == 32'd100000 &&
+            stock_symbol == {"A", "A", "P", "L", " ", " ", " ", " "})
+      $display("PASS: length prefixes stripped, 2 Add Orders decoded");
+    else
+      $display("FAIL: framer — msg_count=%0d error=%0b mismatch=%0b price=%0d",
+               msg_count, error_seen, mismatch_seen, price);
+
+    // ---- prefix that disagrees with the type byte ----
+    @(posedge clk);
+    mismatch_seen = 1'b0;
+
+    send_framed("A", 40, 40);  // 'A' is 36 bytes, transport claims 40
+    @(negedge clk);
+    drv_valid = 1'b0;
+    repeat (4) @(posedge clk);
+
+    if (mismatch_seen) $display("PASS: length mismatch flagged");
+    else $display("FAIL: length mismatch not flagged");
 
     #20 $finish;
   end
