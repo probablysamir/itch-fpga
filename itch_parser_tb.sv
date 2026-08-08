@@ -8,6 +8,7 @@ module itch_parser_tb;
 
   logic        clk = 0;
   logic        rst = 1;
+
   logic [ 7:0] byte_in;
   logic        byte_valid;
 
@@ -57,9 +58,36 @@ module itch_parser_tb;
     byte_valid = 1'b0;
   endtask
 
+  // byte_valid never drops: what a real feed looks like
+  task automatic send_back_to_back(input int copies);
+    for (int c = 0; c < copies; c++)
+      for (int i = 0; i < 36; i++) begin
+        @(negedge clk);
+        byte_in    = test_frame[i];
+        byte_valid = 1'b1;
+      end
+    @(negedge clk);
+    byte_valid = 1'b0;
+  endtask
+
+  int   msg_count;
+  logic error_seen;
+
+  always @(posedge clk) begin
+    if (rst) begin
+      msg_count  <= 0;
+      error_seen <= 1'b0;
+    end else begin
+      if (msg_valid) msg_count <= msg_count + 1;
+      if (frame_error) error_seen <= 1'b1;
+    end
+  end
+
   initial begin
     $dumpfile("itch_parser.vcd");
     $dumpvars(0, itch_parser_tb);
+    // $dumpvars skips arrays; each word needs naming
+    for (int i = 0; i < 36; i++) $dumpvars(0, uut.frame[i]);
 
     // ---- build test frame ----
     test_frame[0]  = "A";  // Message Type
@@ -134,6 +162,20 @@ module itch_parser_tb;
             buy_sell == "B" && shares == 32'd100 && price == 32'd100000 &&
             !frame_error)
       $display("PASS: Add Order decoded correctly");
+
+    // ---- three Add Orders with no gap ----
+    @(posedge clk);
+    msg_count  = 0;
+    error_seen = 1'b0;
+
+    send_back_to_back(3);
+    repeat (4) @(posedge clk);
+
+    if (msg_count == 3 && !error_seen && price == 32'd100000 && shares == 32'd100)
+      $display("PASS: 3 back-to-back messages decoded");
+    else
+      $display("FAIL: back-to-back — msg_count=%0d error_seen=%0b price=%0d shares=%0d",
+               msg_count, error_seen, price, shares);
 
     #20 $finish;
   end

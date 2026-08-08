@@ -144,9 +144,19 @@ module itch_parser (
             default: frame_error <= 1'b1;
           endcase
 
-          msg_valid  <= 1'b1;
-          byte_index <= '0;
-          state      <= IDLE;
+          msg_valid <= 1'b1;
+
+          // back-to-back messages leave no idle cycle, so this byte is
+          // already the next type byte — same latch IDLE does
+          if (byte_valid) begin
+            frame[0]   <= byte_in;
+            byte_index <= 6'd1;
+            target_len <= len_for_type(byte_in);
+            state      <= state_t'((len_for_type(byte_in) == 0) ? ERROR : CAPTURE);
+          end else begin
+            byte_index <= '0;
+            state      <= IDLE;
+          end
         end
 
         //--------------------------------------------
