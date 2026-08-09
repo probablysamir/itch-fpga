@@ -1,14 +1,11 @@
-//==============================================================
-// itch_framer.sv
 // Strips the 2-byte big-endian length prefix that precedes every
 // message in a NASDAQ ITCH daily file (and in a MoldUDP64 block),
 // passing only message bytes downstream.
 //
 // The prefix also gives a second opinion on message length. When
 // it disagrees with the type byte, the stream is not where the
-// transport thinks it is — the one place a byte-serial parser can
-// detect loss of sync without sequence numbers.
-//==============================================================
+// transport thinks it is. That is the one place a byte-serial
+// parser can detect loss of sync without sequence numbers.
 
 module itch_framer
   import itch_pkg::*;

@@ -1,3 +1,14 @@
 sim
+sim_file
+sim_file_vl
 *.vcd
 obj_dir/
+obj_vl/
+*.itch
+*.itch.gz
+*.dut.txt
+*.ref.txt
+*.sha
+*.log
+__pycache__/
+.nvim/
