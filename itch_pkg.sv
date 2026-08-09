@@ -1,9 +1,6 @@
-//==============================================================
-// itch_pkg.sv
 // Message geometry shared by the framer and the parser. Kept in
 // one place so the transport length and the type-derived length
 // can be compared without two tables drifting apart.
-//==============================================================
 
 package itch_pkg;
 
@@ -37,8 +34,11 @@ package itch_pkg;
     endcase
   endfunction
 
+  // The set an order book needs: adds, executions, cancels, deletes,
+  // replaces, plus both trade messages. Everything else is skipped.
   function automatic logic decodes(input logic [7:0] t);
-    decodes = (t == "A") || (t == "E") || (t == "X");
+    decodes = (t == "A") || (t == "F") || (t == "E") || (t == "C") || (t == "X") ||
+              (t == "D") || (t == "U") || (t == "P") || (t == "Q");
   endfunction
 
 endpackage
