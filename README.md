@@ -146,7 +146,7 @@ agreed every time.
 ```systemverilog
 module itch_parser (
     input  logic        clk,
-    input  logic        rst,          // asynchronous, active high
+    input  logic        rst,          // active high, see itch_reset_sync
     input  logic [ 7:0] byte_in,
     input  logic        byte_valid,
     output logic        msg_valid,
@@ -244,6 +244,27 @@ type byte. The parser derives length from the type; the transport states it
 outright. When two independent sources disagree, the stream is not where the
 transport thinks it is, and this is the only loss-of-sync signal available to a
 parser that cannot see sequence numbers.
+
+## Reset
+
+Both modules reset asynchronously, so they clear the instant `rst` rises whether
+or not a clock is running. Releasing asynchronously is the dangerous half: if
+`rst` falls close to a clock edge it violates recovery and removal on some flops
+and not others, and the framer and the parser can leave reset on different
+cycles. They then disagree about where the message boundary is for the rest of
+the session, which looks exactly like the misalignment `SKIP` exists to prevent.
+
+`itch_reset_sync` asserts asynchronously and releases on a clock edge, so every
+flop downstream sees one release edge. Drive both modules from its output:
+
+```systemverilog
+itch_reset_sync rsync (.clk(clk), .rst_in(rst_in), .rst_out(rst));
+```
+
+Two flops rather than one because the first can go metastable when `rst_in`
+releases inside the window, and the second gives it a cycle to settle. No
+simulator can find this class of bug: a testbench always releases reset at a
+clean time, and neither Icarus nor Verilator models recovery and removal.
 
 ## Message layout
 

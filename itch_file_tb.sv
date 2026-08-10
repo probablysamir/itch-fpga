@@ -7,7 +7,14 @@
 module itch_file_tb;
 
   logic clk = 0;
-  logic rst = 1;
+  logic rst_in = 1;
+  logic rst;
+
+  itch_reset_sync rsync (
+      .clk(clk),
+      .rst_in(rst_in),
+      .rst_out(rst)
+  );
 
   logic [7:0] drv_byte;
   logic       drv_valid;
@@ -126,7 +133,10 @@ module itch_file_tb;
     end
 
     drv_valid = 1'b0;
-    #12 rst = 0;
+    // the synchronizer holds reset for two more edges, so wait for
+    // the release rather than assuming a byte count
+    #12 rst_in = 0;
+    while (rst) @(posedge clk);
 
     // one byte per clock, byte_valid never drops
     forever begin

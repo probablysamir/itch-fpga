@@ -1,4 +1,4 @@
-RTL = itch_pkg.sv itch_framer.sv itch_parser.sv
+RTL = itch_pkg.sv itch_reset_sync.sv itch_framer.sv itch_parser.sv
 SRC = $(RTL) itch_parser_tb.sv
 
 sim: $(SRC)
@@ -29,6 +29,7 @@ check: sim_file trade.itch open.itch
 lint:
 	verilator --lint-only -Wall --top-module itch_parser $(RTL)
 	verilator --lint-only -Wall --top-module itch_framer $(RTL)
+	verilator --lint-only -Wall --top-module itch_reset_sync $(RTL)
 
 # Same testbench Icarus runs, compiled by Verilator instead. Icarus
 # manages 0.22 MB/s, which is fine for a slice and 15 hours for a
