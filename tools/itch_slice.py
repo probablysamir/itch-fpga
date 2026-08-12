@@ -10,45 +10,54 @@ stays meaningful.
   open.itch   S, R, H, Y, L: everything the parser steps over
   trade.itch  A, D, X, U, E: everything it decodes
 
-Streams the gzip and stops as soon as both slices are full.
+Streams the local gzip if it has been downloaded, otherwise the URL.
 """
-import sys, zlib, urllib.request
+import os, sys, zlib, urllib.request
 
 URL = "https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/12302019.NASDAQ_ITCH50.gz"
+LOCAL = "full.itch.gz"
 OPEN_BYTES = 1_000_000
 TRADE_FROM = 6_800_000
 TRADE_BYTES = 1_000_000
 
 
-def main():
-    open_buf, trade_buf = bytearray(), bytearray()
-    pos = 0
-    buf = b""
+def records():
+    """Yield one length-prefixed record at a time from the daily file."""
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    req = urllib.request.Request(URL, headers={"User-Agent": "itch-fpga/slice"})
+    if os.path.exists(LOCAL):
+        src = open(LOCAL, "rb")
+    else:
+        req = urllib.request.Request(URL, headers={"User-Agent": "itch-fpga/slice"})
+        src = urllib.request.urlopen(req)
 
-    with urllib.request.urlopen(req) as r:
-        while len(trade_buf) < TRADE_BYTES:
+    with src as r:
+        buf = b""
+        while True:
             chunk = r.read(1 << 20)
             if not chunk:
-                break
+                return
             buf += d.decompress(chunk)
-
-            while True:
-                if len(buf) < 2:
+            i = 0
+            while i + 2 <= len(buf):
+                n = int.from_bytes(buf[i:i + 2], "big")
+                if i + 2 + n > len(buf):
                     break
-                n = int.from_bytes(buf[:2], "big")
-                if len(buf) < 2 + n:
-                    break
-                rec = buf[: 2 + n]
+                yield buf[i:i + 2 + n]
+                i += 2 + n
+            buf = buf[i:]
 
-                if len(open_buf) < OPEN_BYTES:
-                    open_buf += rec
-                if pos >= TRADE_FROM and len(trade_buf) < TRADE_BYTES:
-                    trade_buf += rec
 
-                buf = buf[2 + n :]
-                pos += 2 + n
+def two_slices():
+    open_buf, trade_buf = bytearray(), bytearray()
+    pos = 0
+    for rec in records():
+        if len(open_buf) < OPEN_BYTES:
+            open_buf += rec
+        if pos >= TRADE_FROM and len(trade_buf) < TRADE_BYTES:
+            trade_buf += rec
+        pos += len(rec)
+        if len(trade_buf) >= TRADE_BYTES:
+            break
 
     for name, data in (("open.itch", open_buf), ("trade.itch", trade_buf)):
         open(name, "wb").write(data)
@@ -56,4 +65,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    two_slices()

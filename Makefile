@@ -45,7 +45,7 @@ NASDAQ_URL ?= https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/12302019.NASDAQ_ITCH50.g
 full.itch.gz:
 	curl -L --fail -o $@ "$(NASDAQ_URL)"
 
-# A full session is ~12 GB decompressed and ~400M decoded messages, so
+# A full session is ~12 GB decompressed and 268.7M messages, so
 # both sides stream from one gzip and are compared by digest instead of
 # writing out tens of GB of text to diff. Verilator prints its own
 # report lines to stdout, hence the filter.
