@@ -1,11 +1,15 @@
-RTL = itch_pkg.sv itch_reset_sync.sv itch_framer.sv itch_parser.sv
+RTL = itch_pkg.sv itch_reset_sync.sv itch_framer.sv itch_parser.sv itch_book.sv
 SRC = $(RTL) itch_parser_tb.sv
 
 sim: $(SRC)
 	iverilog -g2012 -o $@ $(SRC)
 
-run: sim
+sim_book: $(RTL) itch_book_tb.sv
+	iverilog -g2012 -o $@ $(RTL) itch_book_tb.sv
+
+run: sim sim_book
 	./sim
+	./sim_book
 
 sim_file: $(RTL) itch_file_tb.sv
 	iverilog -g2012 -o $@ $(RTL) itch_file_tb.sv
@@ -30,6 +34,7 @@ lint:
 	verilator --lint-only -Wall --top-module itch_parser $(RTL)
 	verilator --lint-only -Wall --top-module itch_framer $(RTL)
 	verilator --lint-only -Wall --top-module itch_reset_sync $(RTL)
+	verilator --lint-only -Wall --top-module itch_book $(RTL)
 
 # Same testbench Icarus runs, compiled by Verilator instead. Icarus
 # manages 0.22 MB/s, which is fine for a slice and 15 hours for a
@@ -65,6 +70,6 @@ check-full: sim_file_vl full.itch.gz
 	fi
 
 clean:
-	rm -rf sim sim_file sim_file_vl obj_vl itch_parser.vcd *.dut.txt *.ref.txt *.sha *.log
+	rm -rf sim sim_book sim_file sim_file_vl obj_vl itch_parser.vcd *.dut.txt *.ref.txt *.sha *.log
 
 .PHONY: run check check-full lint clean
