@@ -1,10 +1,12 @@
 sim
 sim_book
+sim_book_vl
 sim_file
 sim_file_vl
 *.vcd
 obj_dir/
 obj_vl/
+obj_book_vl/
 *.itch
 *.itch.gz
 *.dut.txt

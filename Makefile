@@ -30,6 +30,45 @@ check: sim_file trade.itch open.itch
 	  fi; \
 	done
 
+# Icarus runs the book at 0.016 MB/s against 2.1 MB/s here, because
+# the ladder occupancy bitmaps are thousands of bits wide and it
+# copies them on every event. The directed tests are small enough to
+# stay on Icarus; anything reading a capture uses this.
+sim_book_vl: $(RTL) itch_book_file_tb.sv
+	verilator --binary --timing -O3 -CFLAGS "-O2" --top-module itch_book_file_tb \
+	  -o $@ --Mdir obj_book_vl $(RTL) itch_book_file_tb.sv
+	cp obj_book_vl/$@ $@
+
+# The reference book models the same finite order table and ladder the
+# RTL has, so a mismatch means the RTL is wrong rather than that the
+# hardware ran out of room. Parameters live in both files and have to
+# agree.
+check-book: sim_book_vl trade.itch
+	@./sim_book_vl +file=trade.itch +verilator+quiet 2>book.dut.log \
+	  | grep -v '^- ' > book.dut.txt
+	@python3 tools/itch_book_ref.py trade.itch > book.ref.txt 2>book.ref.log
+	@tail -1 book.dut.log
+	@if diff -q book.ref.txt book.dut.txt >/dev/null; then \
+	  echo "book: RTL matches reference ($$(wc -l < book.dut.txt) updates)"; \
+	else \
+	  echo "book: MISMATCH"; diff book.ref.txt book.dut.txt | head -20; exit 1; \
+	fi
+
+check-book-full: sim_book_vl full.itch.gz
+	@echo "streaming a full session through the book on both sides"
+	@zcat full.itch.gz | ./sim_book_vl +file=/dev/stdin +verilator+quiet 2>book.full.dut.log \
+	  | grep -v '^- ' | sha256sum | cut -d' ' -f1 > book.dut.sha & \
+	 zcat full.itch.gz | python3 tools/itch_book_ref.py - 2>book.full.ref.log \
+	  | sha256sum | cut -d' ' -f1 > book.ref.sha & \
+	 wait
+	@tail -1 book.full.ref.log
+	@tail -1 book.full.dut.log
+	@if [ "$$(cat book.dut.sha)" = "$$(cat book.ref.sha)" ]; then \
+	  echo "book, full session: RTL matches reference, sha256 $$(cut -c1-16 book.dut.sha)"; \
+	else \
+	  echo "book, full session: MISMATCH"; exit 1; \
+	fi
+
 lint:
 	verilator --lint-only -Wall --top-module itch_parser $(RTL)
 	verilator --lint-only -Wall --top-module itch_framer $(RTL)
@@ -70,6 +109,7 @@ check-full: sim_file_vl full.itch.gz
 	fi
 
 clean:
-	rm -rf sim sim_book sim_file sim_file_vl obj_vl itch_parser.vcd *.dut.txt *.ref.txt *.sha *.log
+	rm -rf sim sim_book sim_book_vl sim_file sim_file_vl obj_vl obj_book_vl \
+	  *.vcd *.dut.txt *.ref.txt *.sha *.log
 
-.PHONY: run check check-full lint clean
+.PHONY: run check check-book check-full check-book-full lint clean

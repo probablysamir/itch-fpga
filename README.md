@@ -35,18 +35,21 @@ which on an aligned stream should never happen.
 
 ## Build and run
 
-Requires [Icarus Verilog](https://steveicarus.github.io/iverilog/) and, for
-linting, [Verilator](https://verilator.org/).
+Requires [Icarus Verilog](https://steveicarus.github.io/iverilog/) for the
+directed testbenches and [Verilator](https://verilator.org/) for linting and for
+anything that reads a capture.
 
 ```
-make run        # build with iverilog, run the testbench
-make check      # diff the RTL against a Python model on real NASDAQ data
-make check-full # same, over a whole trading session
-make lint       # verilator --lint-only over the parser and framer
-make clean      # remove sim binaries, VCD and diff output
+make run             # build with iverilog, run the parser and book testbenches
+make check           # diff the parser against a Python model on real NASDAQ data
+make check-book      # same for the order book
+make check-full      # parser, over a whole trading session
+make check-book-full # book, over a whole trading session
+make lint            # verilator --lint-only over every module
+make clean           # remove sim binaries, VCD and diff output
 ```
 
-`make run` prints eight `PASS` lines on success:
+`make run` prints the parser's eight checks:
 
 ```
 PASS: msg_valid 1 cycle after the last byte
@@ -57,6 +60,20 @@ PASS: length prefixes stripped, 2 Add Orders and a Delete decoded
 PASS: length mismatch flagged
 PASS: Order Executed With Price decoded correctly
 PASS: Cross Trade decoded, order_ref untouched
+```
+
+then the book's nine:
+
+```
+PASS: bids ranked high to low
+PASS: ask side independent of bid side
+PASS: two orders at one price aggregate
+PASS: delete empties a level and promotes the next
+PASS: cancel and execute reduce the resting order
+PASS: replace moves the order and keeps its side
+PASS: unknown reference flagged
+PASS: sub-tick price flagged
+PASS: order table collision flagged
 ```
 
 It also writes `itch_parser.vcd`, viewable in GTKWave or Surfer. The frame buffer
@@ -384,6 +401,55 @@ That resync is a guess. ITCH carries no sync markers, so there is nothing to
 search for. Sequence numbers in the transport layer are the real answer, and this
 module does not see them.
 
+## Order book
+
+`itch_book` maintains a book for one symbol from the parser's outputs and emits
+the best `NLevels` prices and sizes on each side.
+
+Only `A` and `F` carry a side and a price. Every message after that names an
+order by its 8-byte reference and nothing else, so the book cannot remove
+anything until it recalls what the resting order was. That is the order table,
+and it is where the memory goes: a direct-mapped array on the low bits of
+`order_ref`, holding the full reference as a tag alongside the side, the ladder
+bin and the remaining shares.
+
+The ladder is indexed by price, one bin per tick, so the best bid is the highest
+occupied bin and the best ask the lowest. A priority encoder over the occupancy
+bitmap answers both in one level of logic. Hashing the price would pack the bins
+tighter and be useless, because the encoder needs price order.
+
+```
+parser --> locate filter --> order table --> price ladder --> priority encode --> N levels
+```
+
+Four conditions are reported rather than swallowed:
+
+| Signal | Meaning |
+| ------------- | ------------------------------------------------------- |
+| `collision` | table slot already held by a different order, add dropped |
+| `unknown_ref` | reference never added, or lost to an earlier collision |
+| `bad_price` | outside the ladder, or not on a tick boundary |
+| `overrun` | a message arrived while the book was still working |
+
+An update costs `NLevels + 4` cycles, two more for `U` since a replace is a
+delete followed by an add. The shortest ITCH message is `D` at 19 bytes, so the
+parser cannot outrun the book below about `NLevels` of 14. `overrun` counts it if
+that estimate is ever wrong.
+
+`make check-book` runs the same capture through the RTL and through
+`tools/itch_book_ref.py` and diffs the two. The Python model deliberately carries
+the same finite order table and the same ladder bounds as the hardware, so a
+mismatch means the RTL is wrong rather than that the hardware ran out of room.
+On the trade slice both sides produce 1901 identical updates and agree on all
+four counters: 3 collisions, 11 unknown references, no bad prices, no overruns.
+
+The 11 unknown references start before the cut and are deleted inside it.
+
+Both book targets run under Verilator rather than Icarus. Icarus manages
+0.016 MB/s on this design against Verilator's 2.1 MB/s, because the ladder
+occupancy bitmaps are thousands of bits wide and it copies them on every event.
+The directed testbench is small enough that it stays on Icarus.
+
 ## Limitations
 
 Framing only goes as far as the length prefix. `itch_framer` handles the 2-byte
@@ -406,6 +472,17 @@ a full session, so `length_mismatch` can only have vouched for those 18. `W`
 `len_for_type` rest on the specification alone. They are all rare by nature:
 circuit breakers, halts and busted trades only show up on days when something
 goes wrong.
+
+The book tracks one symbol. `TargetLocate` picks it, and everything else is
+filtered out. Widening to all symbols is not a parameter change: roughly 9,000
+locates appear in a session, and a ladder each is far past the block RAM on a
+mid-range part, so the ladders would have to be allocated to active symbols
+rather than reserved.
+
+Order table collisions drop the add. The tag check means they are counted rather
+than silently wrong, but a dropped add leaves the book short by that order for as
+long as it rests. On the trade slice that is 3 adds out of 712 with 8,192 slots.
+A set-associative table or a small victim buffer would cut it; neither is here.
 
 Nothing here is throughput-optimized. One byte per cycle caps the design at
 roughly 1.25 Gbps behind a 156.25 MHz clock. Saturating a 10G link needs eight
